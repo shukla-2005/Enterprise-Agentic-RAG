@@ -23,9 +23,23 @@ def retrieve_node(state: AgentState):
             logfire.info("Reranking complete. Kept top 5 most relevant chunks.")
             
         formatted_docs = [f"CONTENT: {doc}" for doc in reranked_contents]
+        used_local_fallback = any(
+            doc.get("retrieval_source") == "local_processed_data"
+            for doc in raw_results
+        )
+        if used_local_fallback:
+            logfire.warning("Technical context came from local processed data.")
     
     return {
         "documents": formatted_docs,
-        "status": f"Found technical context.",
-        "plan": state["plan"] + ["Context Retrieved"]
+        "status": (
+            "Found technical context using local fallback."
+            if used_local_fallback
+            else "Found technical context."
+        ),
+        "plan": state["plan"] + [
+            "Context Retrieved (local fallback)"
+            if used_local_fallback
+            else "Context Retrieved"
+        ]
     }

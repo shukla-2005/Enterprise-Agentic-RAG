@@ -1,5 +1,5 @@
 from app.agents.state import AgentState
-from app.gateway import get_langchain_llm
+from app.gateway import call_with_groq_fallback, get_direct_groq_llm, get_langchain_llm
 import logfire
 
 # Portkey-backed LLM: fallback + cache + retry — same .invoke() interface as ChatGroq
@@ -35,18 +35,33 @@ def planner_node(state: AgentState):
     """
     
     with logfire.span("Planner Decision"):
-        decision = llm.invoke(prompt).content.strip()
+        response, used_groq_fallback = call_with_groq_fallback(
+            lambda: llm.invoke(prompt),
+            lambda: get_direct_groq_llm(temperature=0).invoke(prompt),
+            "planner",
+        )
+        decision = response.content.strip()
         logfire.info(f"Intent identified: {decision}")
     
     if decision == "CONVERSATIONAL":
+        plan = ["Intent: Conversational/Memory", "Retrieval: Skipped"]
+        if used_groq_fallback:
+            plan.append("Direct Groq fallback used")
         return {
             "current_query": "CONVERSATIONAL",
-            "status": "Handling conversationally (using memory)...",
-            "plan": ["Intent: Conversational/Memory", "Retrieval: Skipped"]
+            "status": (
+                "Handling conversationally (using memory) with direct Groq fallback..."
+                if used_groq_fallback
+                else "Handling conversationally (using memory)..."
+            ),
+            "plan": plan
         }
     
+    plan = ["Intent: Technical", f"Search Term: {decision}"]
+    if used_groq_fallback:
+        plan.append("Direct Groq fallback used")
     return {
         "current_query": decision,
         "status": f"Technical research needed. Searching for: {decision}",
-        "plan": ["Intent: Technical", f"Search Term: {decision}"]
+        "plan": plan
     }

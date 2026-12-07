@@ -21,8 +21,9 @@ RUN python -m pip install --upgrade pip setuptools wheel
 # Install production dependencies
 RUN pip install --no-cache-dir --prefer-binary -r requirements-prod.txt
 
-# Copy only backend application
+# Copy backend application and the bundled retrieval fallback corpus
 COPY app/ ./app/
+COPY processed_data/ ./processed_data/
 
 # Render provides PORT automatically
 CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-10000}"]

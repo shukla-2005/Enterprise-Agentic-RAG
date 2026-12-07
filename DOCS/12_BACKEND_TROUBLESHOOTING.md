@@ -57,6 +57,17 @@ If using a native Python service, use the equivalent start command:
 uvicorn app.main:app --host 0.0.0.0 --port "$PORT"
 ```
 
+If Portkey returns HTTP 401 during the RAG pipeline, the planner and responder
+retry that request directly through Groq using `GROQ_API_KEY`. The response
+status and plan identify when this fallback was used. Restore a valid
+`PORTKEY_API_KEY` to resume Portkey routing and caching; other gateway errors
+are surfaced rather than silently bypassed.
+
+If Qdrant cannot be reached, retrieval searches the bundled `processed_data`
+chunks with local BM25 ranking. The Docker image includes this corpus; the API
+marks answers produced from it as a local fallback. If no local chunks match,
+the request still fails rather than generating an ungrounded answer.
+
 Check required credentials against [environment variables](05_ENVIRONMENT_VARIABLES.md).
 Do not paste credential values into logs or support messages.
 

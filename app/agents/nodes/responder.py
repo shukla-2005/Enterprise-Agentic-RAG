@@ -1,6 +1,12 @@
 import logfire
+from langchain_core.messages import BaseMessage
 from app.agents.state import AgentState
-from app.gateway import portkey_client, extract_cache_status
+from app.gateway import (
+    call_with_groq_fallback,
+    extract_cache_status,
+    get_direct_groq_llm,
+    portkey_client,
+)
 
 
 def generate_node(state: AgentState):
@@ -58,21 +64,33 @@ def generate_node(state: AgentState):
 
     with logfire.span("LLM Synthesis"):
         try:
-            response = portkey_client.chat.completions.create(
-                model="@rag/openai/gpt-oss-120b",
-                messages=[
-                    {"role": "user", "content": prompt}
-                ],
-                temperature=0.1
+            response, used_groq_fallback = call_with_groq_fallback(
+                lambda: portkey_client.chat.completions.create(
+                    model="@rag/openai/gpt-oss-120b",
+                    messages=[{"role": "user", "content": prompt}],
+                    temperature=0.1,
+                ),
+                lambda: get_direct_groq_llm(temperature=0.1).invoke(prompt),
+                "responder",
             )
-            content = response.choices[0].message.content
-            cache_status = extract_cache_status(response)
+            if isinstance(response, BaseMessage):
+                content = response.content
+                cache_status = "DIRECT_GROQ_FALLBACK"
+            else:
+                content = response.choices[0].message.content
+                cache_status = extract_cache_status(response)
+            if not isinstance(content, str) or not content.strip():
+                raise ValueError("The language model returned an empty answer")
             is_cache_hit = cache_status == "HIT"
 
             if is_cache_hit:
                 logfire.info("Gateway Cache Hit — response served from Portkey cache.")
                 plan_update = state["plan"] + ["Cache: Hit "]
                 status = "Cache hit — instant response."
+            elif used_groq_fallback:
+                logfire.info("Response synthesised via direct Groq fallback.")
+                plan_update = state["plan"] + ["Direct Groq fallback used"]
+                status = "Response generated using direct Groq fallback."
             else:
                 logfire.info(" Response synthesised via LLM.")
                 plan_update = state["plan"]

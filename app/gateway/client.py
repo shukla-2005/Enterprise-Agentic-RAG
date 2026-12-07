@@ -1,9 +1,16 @@
+import logging
+from typing import Callable, TypeVar
+
 import logfire
+from langchain_groq import ChatGroq
 from portkey_ai import Portkey, createHeaders, PORTKEY_GATEWAY_URL
 from langchain_openai import ChatOpenAI
 
 from app.config import settings
 
+
+logger = logging.getLogger(__name__)
+T = TypeVar("T")
 
 # Production gateway config:
 #   - Fallback: primary @rag/llama-3.3-70b-versatile → @brag/openai/gpt-oss-120bon failure
@@ -26,6 +33,33 @@ portkey_client = Portkey(
     api_key=settings.PORTKEY_API_KEY,
     config=settings.PORTKEY_CONFIG_ID
 )
+
+
+def get_direct_groq_llm(temperature: float = 0.0) -> ChatGroq:
+    return ChatGroq(
+        api_key=settings.GROQ_API_KEY,
+        model=settings.GROQ_MODEL,
+        temperature=temperature,
+        timeout=30,
+        max_retries=0,
+    )
+
+
+def call_with_groq_fallback(
+    portkey_call: Callable[[], T],
+    groq_call: Callable[[], T],
+    feature: str,
+) -> tuple[T, bool]:
+    try:
+        return portkey_call(), False
+    except Exception as error:
+        if getattr(error, "status_code", None) != 401:
+            raise
+        logger.warning(
+            "Portkey returned HTTP 401 for %s; retrying directly with Groq",
+            feature,
+        )
+        return groq_call(), True
 
 
 def get_langchain_llm(feature: str = "rag") -> ChatOpenAI:

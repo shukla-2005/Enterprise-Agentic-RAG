@@ -1,6 +1,8 @@
 import unittest
 from unittest.mock import patch
 
+import httpx
+
 from app.services.retrieval import embedding, qdrant_service
 
 
@@ -20,3 +22,29 @@ class RetrievalFailureTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Knowledge retrieval is unavailable"):
                 qdrant_service.search_enterprise_knowledge("Kubernetes")
             client.query_points.assert_not_called()
+
+    def test_qdrant_network_failure_uses_local_corpus(self):
+        fallback_results = [{"content": "local context", "source": "local.txt", "score": 1.0}]
+        try:
+            raise httpx.ConnectError("reset")
+        except httpx.ConnectError:
+            try:
+                raise RuntimeError("Qdrant response wrapper")
+            except RuntimeError as error:
+                wrapped_error = error
+
+        with patch.object(qdrant_service, "embed_query", return_value=[0.1]), \
+             patch.object(qdrant_service.client, "query_points", side_effect=wrapped_error), \
+             patch.object(qdrant_service, "search_local_knowledge", return_value=fallback_results):
+            results = qdrant_service.search_enterprise_knowledge("Kubernetes")
+
+        self.assertEqual(results, fallback_results)
+
+    def test_non_network_qdrant_failure_does_not_use_local_corpus(self):
+        with patch.object(qdrant_service, "embed_query", return_value=[0.1]), \
+             patch.object(qdrant_service.client, "query_points", side_effect=RuntimeError("bad request")), \
+             patch.object(qdrant_service, "search_local_knowledge") as local_search:
+            with self.assertRaisesRegex(RuntimeError, "Knowledge retrieval is unavailable"):
+                qdrant_service.search_enterprise_knowledge("Kubernetes")
+
+        local_search.assert_not_called()
