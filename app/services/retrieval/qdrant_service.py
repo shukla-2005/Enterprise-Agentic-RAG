@@ -16,7 +16,7 @@ client = QdrantClient(
 )
 
 
-def _is_network_error(error: Exception) -> bool:
+def _is_local_fallback_error(error: Exception) -> bool:
     pending = [error]
     seen = set()
     while pending:
@@ -25,6 +25,9 @@ def _is_network_error(error: Exception) -> bool:
             continue
         seen.add(id(current))
         if isinstance(current, (httpx.NetworkError, httpx.TimeoutException)):
+            return True
+        message = str(current).lower()
+        if "failed_precondition" in message or "user location is not supported" in message:
             return True
         if current.__cause__ is not None:
             pending.append(current.__cause__)
@@ -60,9 +63,9 @@ def search_enterprise_knowledge(query: str, limit: int = 8):
         return results
     except Exception as e:
         logfire.error(f"❌ Qdrant Search Failed: {e}")
-        if _is_network_error(e):
+        if _is_local_fallback_error(e):
             logfire.warning(
-                "Qdrant is unreachable; searching the bundled processed-data corpus."
+                "Qdrant or Gemini embeddings unavailable for this region; searching the bundled processed-data corpus."
             )
             return search_local_knowledge(query, limit=limit)
         raise RuntimeError("Knowledge retrieval is unavailable") from e

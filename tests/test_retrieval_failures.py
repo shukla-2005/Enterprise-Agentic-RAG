@@ -48,3 +48,19 @@ class RetrievalFailureTests(unittest.TestCase):
                 qdrant_service.search_enterprise_knowledge("Kubernetes")
 
         local_search.assert_not_called()
+
+    def test_geo_restricted_gemini_embeddings_uses_local_corpus(self):
+        fallback_results = [{"content": "local context", "source": "local.txt", "score": 1.0}]
+        try:
+            raise RuntimeError("400 FAILED_PRECONDITION. User location is not supported for the API use.")
+        except RuntimeError:
+            try:
+                raise RuntimeError("Gemini embeddings unavailable; cannot query the existing vector collection")
+            except RuntimeError as wrapped_error:
+                embedding_error = wrapped_error
+
+        with patch.object(qdrant_service, "embed_query", side_effect=embedding_error), \
+             patch.object(qdrant_service, "search_local_knowledge", return_value=fallback_results):
+            results = qdrant_service.search_enterprise_knowledge("Kubernetes")
+
+        self.assertEqual(results, fallback_results)

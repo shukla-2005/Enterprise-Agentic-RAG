@@ -1,11 +1,19 @@
 """Small exact index for guardrail examples, without native inference or Annoy."""
 
+import hashlib
+import logging
 import math
+import re
 
 from nemoguardrails.embeddings.index import EmbeddingsIndex
 from nemoguardrails.embeddings.providers.google import GoogleEmbeddingModel
 from nemoguardrails.rails.llm.config import EmbeddingsCacheConfig
 from app.config import settings
+
+
+_FALLBACK_DIM = 256
+_TOKEN_RE = re.compile(r"[a-z0-9]+")
+logger = logging.getLogger(__name__)
 
 
 class ApiEmbeddingsIndex(EmbeddingsIndex):
@@ -18,6 +26,7 @@ class ApiEmbeddingsIndex(EmbeddingsIndex):
         self._items = []
         self._vectors = []
         self._size = 0
+        self._use_local_hash = False
 
     @property
     def embedding_size(self):
@@ -36,8 +45,38 @@ class ApiEmbeddingsIndex(EmbeddingsIndex):
             raise ValueError("Zero-length guardrail embedding")
         return [value / norm for value in vector]
 
+    @staticmethod
+    def _hash_embed(text: str) -> list[float]:
+        vector = [0.0] * _FALLBACK_DIM
+        normalized_text = text.casefold().strip()
+        tokens = _TOKEN_RE.findall(normalized_text)
+        features = list(tokens)
+        for token in tokens:
+            for i in range(max(0, len(token) - 2)):
+                features.append(token[i : i + 3])
+        if not features:
+            features = [normalized_text or "_empty_"]
+        for feat in features:
+            digest = hashlib.blake2b(feat.encode("utf-8"), digest_size=8).digest()
+            idx = int.from_bytes(digest[:4], "little") % _FALLBACK_DIM
+            sign = 1.0 if (digest[4] & 1) == 0 else -1.0
+            vector[idx] += sign
+        return vector
+
     async def _get_embeddings(self, texts):
-        return await self._model.encode_async(texts)
+        if self._use_local_hash:
+            return [self._hash_embed(t) for t in texts]
+        try:
+            return await self._model.encode_async(texts)
+        except Exception as exc:
+            msg = str(exc).lower()
+            if "failed_precondition" in msg or "user location is not supported" in msg:
+                logger.warning(
+                    "Google guardrail embeddings unsupported in this region; switching to local hash embeddings."
+                )
+                self._use_local_hash = True
+                return [self._hash_embed(t) for t in texts]
+            raise
 
     async def add_item(self, item):
         await self.add_items([item])

@@ -27,3 +27,16 @@ class SearchTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 await index.add_items([IndexItem("bad")])
             self.assertEqual(await index.search("query"), [])
+
+    async def test_geo_restricted_api_falls_back_to_local_hash_embeddings(self):
+        with patch("app.guardrails.search.GoogleEmbeddingModel") as model:
+            model.return_value.encode_async = AsyncMock(
+                side_effect=RuntimeError("400 FAILED_PRECONDITION: User location is not supported for the API use.")
+            )
+            index = ApiEmbeddingsIndex()
+            items = [IndexItem("hello there", {"intent": "greeting"}), IndexItem("kubernetes deployment")]
+            await index.add_items(items)
+            await index.build()
+            results = await index.search("hello", max_results=1)
+            self.assertEqual(results, [items[0]])
+            self.assertEqual(index.embedding_size, 256)
