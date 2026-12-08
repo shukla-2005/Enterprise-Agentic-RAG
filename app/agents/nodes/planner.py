@@ -1,4 +1,5 @@
 from app.agents.state import AgentState
+from app.config import settings
 from app.gateway import call_with_groq_fallback, get_direct_groq_llm, get_langchain_llm
 import logfire
 
@@ -39,6 +40,9 @@ def planner_node(state: AgentState):
             lambda: llm.invoke(prompt),
             lambda: get_direct_groq_llm(temperature=0).invoke(prompt),
             "planner",
+            fallback_groq_call=lambda: get_direct_groq_llm(
+                temperature=0, api_key=settings.GROQ_FALLBACK_API_KEY
+            ).invoke(prompt),
         )
         decision = response.content.strip()
         logfire.info(f"Intent identified: {decision}")

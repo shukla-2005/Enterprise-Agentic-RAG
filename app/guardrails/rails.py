@@ -29,7 +29,7 @@ def initialize_rails() -> None:
         model="openai/gpt-oss-120b",
         temperature=0,
         timeout=30,
-        max_retries=0,
+        max_retries=2,
     )
 
     config = RailsConfig.from_content(

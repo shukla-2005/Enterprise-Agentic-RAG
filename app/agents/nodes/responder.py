@@ -1,6 +1,7 @@
 import logfire
 from langchain_core.messages import BaseMessage
 from app.agents.state import AgentState
+from app.config import settings
 from app.gateway import (
     call_with_groq_fallback,
     extract_cache_status,
@@ -38,7 +39,7 @@ def generate_node(state: AgentState):
         """
     else:
         logfire.info("Generating technical RAG response.")
-        max_context_chars = 25000
+        max_context_chars = 12000
         full_context = ""
 
         for doc in state["documents"]:
@@ -72,6 +73,9 @@ def generate_node(state: AgentState):
                 ),
                 lambda: get_direct_groq_llm(temperature=0.1).invoke(prompt),
                 "responder",
+                fallback_groq_call=lambda: get_direct_groq_llm(
+                    temperature=0.1, api_key=settings.GROQ_FALLBACK_API_KEY
+                ).invoke(prompt),
             )
             if isinstance(response, BaseMessage):
                 content = response.content

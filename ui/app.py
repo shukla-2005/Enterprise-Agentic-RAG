@@ -1,7 +1,6 @@
 import os
 import streamlit as st
 import requests
-import time
 import uuid
 import logfire
 from dotenv import load_dotenv
@@ -17,7 +16,7 @@ try:
     token = os.getenv("LOGFIRE_TOKEN")
     if not token:
         print("ERROR: LOGFIRE_TOKEN is empty or None!")
-    logfire.configure(token=token)
+    logfire.configure(token=token, console=False)
     # logfire.instrument_requests() # Disabled due to OpenTelemetry bug on Windows: MeterProvider.get_meter() got multiple values for argument 'version'
     LOGFIRE_STATUS = "Connected & Tracing"
 except Exception as e:
@@ -86,10 +85,11 @@ if prompt := st.chat_input("Ask about your documentation..."):
                     # DISTRIBUTED TRACE: Calling Backend
                     with logfire.span("📡 Calling RAG Backend"):
                         # Get backend URL from env, or default to local if not set
-                        base_url = os.getenv("BACKEND_URL", "http://localhost:8000")
+                        base_url = os.getenv("BACKEND_URL", "http://127.0.0.1:8000").strip().rstrip("/")
                         url = f"{base_url}/query"
                         payload = {"q": prompt, "thread_id": st.session_state.session_id}
-                        response = requests.post(url, json=payload, timeout=60)
+                        response = requests.post(url, json=payload, timeout=180)
+                        response.raise_for_status()
                         data = response.json()
                     
                     # Show Reasoning Steps from Backend
@@ -108,22 +108,38 @@ if prompt := st.chat_input("Ask about your documentation..."):
                                 preview = source[:100].replace("\n", " ") + "..."
                                 with st.expander(f"Chunk {i+1}: {preview}"):
                                     st.info(source)
-                except Exception as e:
-                    logfire.error(f"❌ UI-Backend Connection Failed: {e}")
+                except requests.exceptions.HTTPError as e:
+                    response = e.response
+                    status_code = response.status_code if response is not None else "unknown"
+                    detail = None
+                    if response is not None:
+                        try:
+                            error_body = response.json()
+                        except ValueError:
+                            error_body = {}
+                        if isinstance(error_body, dict):
+                            detail = error_body.get("detail")
+                    message = (
+                        detail
+                        if isinstance(detail, str) and detail.strip()
+                        else f"The backend returned HTTP {status_code}."
+                    )
+                    logfire.error(f"Backend returned HTTP {status_code}: {message}")
+                    status.update(label="❌ Backend Request Failed", state="error")
+                    st.error(message)
+                    st.stop()
+                except requests.exceptions.RequestException as e:
+                    logfire.error(f"UI-Backend connection failed: {e}")
                     status.update(label="❌ Connection Failed", state="error")
-                    st.error("Backend Offline.")
+                    st.error(f"Unable to connect to the backend at {base_url}.")
                     st.stop()
 
             # Final Answer Streaming
-            answer_placeholder = st.empty()
-            full_answer = data.get("answer", "No response.")
-            
-            curr_text = ""
-            for char in full_answer:
-                curr_text += char
-                answer_placeholder.markdown(curr_text + "▌")
-                time.sleep(0.005)
-            
-            answer_placeholder.markdown(full_answer)
+            full_answer = data.get("answer")
+            if not isinstance(full_answer, str) or not full_answer.strip():
+                detail = data.get("detail")
+                full_answer = detail if isinstance(detail, str) and detail.strip() else "No response was returned."
+
+            st.markdown(full_answer)
             st.session_state.messages.append({"role": "assistant", "content": full_answer})
             logfire.info("✅ Chat cycle completed successfully.")

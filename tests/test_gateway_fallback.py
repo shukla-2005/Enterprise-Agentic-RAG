@@ -61,6 +61,26 @@ class GatewayFallbackTests(unittest.TestCase):
         self.assertFalse(used_fallback)
         groq_call.assert_not_called()
 
+    def test_rate_limited_primary_groq_uses_fallback_groq_key(self):
+        portkey_call = Mock(side_effect=api_error(401))
+        groq_call = Mock(side_effect=api_error(429))
+        fallback_groq_call = Mock(return_value="fallback-answer")
+
+        with unittest.mock.patch("app.gateway.client.settings") as mock_settings:
+            mock_settings.GROQ_API_KEY = "primary-key"
+            mock_settings.GROQ_FALLBACK_API_KEY = "secondary-key"
+            result, used_fallback = call_with_groq_fallback(
+                portkey_call,
+                groq_call,
+                "responder",
+                fallback_groq_call=fallback_groq_call,
+            )
+
+        self.assertEqual(result, "fallback-answer")
+        self.assertTrue(used_fallback)
+        groq_call.assert_called_once_with()
+        fallback_groq_call.assert_called_once_with()
+
 
 if __name__ == "__main__":
     unittest.main()

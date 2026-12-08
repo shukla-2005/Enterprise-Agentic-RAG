@@ -130,6 +130,23 @@ if prompt:
                     raise ValueError("Invalid answer received")
             except requests.exceptions.Timeout:
                 error = "This answer took longer than expected. Please try again in a moment."
+            except requests.exceptions.HTTPError as exc:
+                response = exc.response
+                status_code = response.status_code if response is not None else "unknown"
+                detail = None
+                if response is not None:
+                    try:
+                        error_body = response.json()
+                    except ValueError:
+                        error_body = {}
+                    if isinstance(error_body, dict):
+                        detail = error_body.get("detail")
+                error = (
+                    detail
+                    if isinstance(detail, str) and detail.strip()
+                    else f"The backend returned HTTP {status_code}."
+                )
+                logging.error("Backend returned HTTP %s: %s", status_code, error)
             except requests.exceptions.RequestException:
                 logging.exception("Chat request failed")
                 error = "The assistant is temporarily unavailable. Please try again in a moment."

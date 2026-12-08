@@ -21,6 +21,7 @@ try:
     logfire.configure(
         token=os.getenv("LOGFIRE_TOKEN"),
         send_to_logfire="if-token-present",
+        console=False,
     )
 except Exception:
     logging.exception("Logfire configuration failed; continuing without tracing")
@@ -169,7 +170,7 @@ def query(request: QueryRequest):
         }
     except Exception as e:
         logger.exception("Query %s: failed during %s", request_id, stage)
-        logfire.error(f"Backend Execution Failed: {e}")
+        logfire.error("Backend Execution Failed: {error}", error=str(e))
         raise HTTPException(
             status_code=503,
             detail=f"Unable to complete the request during {stage}. Please retry shortly. Reference: {request_id}",

@@ -35,13 +35,17 @@ portkey_client = Portkey(
 )
 
 
-def get_direct_groq_llm(temperature: float = 0.0) -> ChatGroq:
+def get_direct_groq_llm(
+    temperature: float = 0.0,
+    api_key: str | None = None,
+    max_retries: int = 2,
+) -> ChatGroq:
     return ChatGroq(
-        api_key=settings.GROQ_API_KEY,
+        api_key=api_key or settings.GROQ_API_KEY,
         model=settings.GROQ_MODEL,
         temperature=temperature,
         timeout=30,
-        max_retries=0,
+        max_retries=max_retries,
     )
 
 
@@ -49,6 +53,7 @@ def call_with_groq_fallback(
     portkey_call: Callable[[], T],
     groq_call: Callable[[], T],
     feature: str,
+    fallback_groq_call: Callable[[], T] | None = None,
 ) -> tuple[T, bool]:
     try:
         return portkey_call(), False
@@ -59,7 +64,21 @@ def call_with_groq_fallback(
             "Portkey returned HTTP 401 for %s; retrying directly with Groq",
             feature,
         )
-        return groq_call(), True
+        try:
+            return groq_call(), True
+        except Exception as groq_error:
+            if (
+                fallback_groq_call is not None
+                and getattr(groq_error, "status_code", None) == 429
+                and settings.GROQ_FALLBACK_API_KEY
+                and settings.GROQ_FALLBACK_API_KEY != settings.GROQ_API_KEY
+            ):
+                logger.warning(
+                    "Primary Groq key rate-limited (429) for %s; retrying with fallback Groq key",
+                    feature,
+                )
+                return fallback_groq_call(), True
+            raise
 
 
 def get_langchain_llm(feature: str = "rag") -> ChatOpenAI:
